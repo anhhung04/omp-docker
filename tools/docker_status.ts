@@ -1,5 +1,5 @@
 import type { CustomToolFactory } from "@oh-my-pi/pi-coding-agent";
-import { clamp, fail, ok, runDocker, table } from "./_docker";
+import { clamp, fail, ok, parseJsonLines, runDocker, table, tryParseJson } from "./_docker";
 
 interface InfoLike {
   OperatingSystem?: string;
@@ -75,14 +75,17 @@ const factory: CustomToolFactory = (pi) => ({
       return fail(`Docker is not usable: ${reason}\n\nstderr:\n${clamp(msg, 4_000)}`);
     }
 
-    const info = JSON.parse(infoRes.stdout) as InfoLike;
+    const info = tryParseJson<InfoLike>(infoRes.stdout);
+    if (!info) {
+      return fail(`Could not parse 'docker info' output:\n${clamp(infoRes.stdout, 4_000)}`);
+    }
 
     const versionRes = await runDocker(pi.exec, ["version", "--format", "{{json .}}"], {
       signal,
       cwd: pi.cwd,
       timeoutMs: 30_000,
     });
-    const version = versionRes.code === 0 ? (JSON.parse(versionRes.stdout) as VersionLike) : undefined;
+    const version = versionRes.code === 0 ? tryParseJson<VersionLike>(versionRes.stdout) : undefined;
 
     const composeRes = await runDocker(pi.exec, ["compose", "version", "--format", "json"], {
       signal,
@@ -90,20 +93,14 @@ const factory: CustomToolFactory = (pi) => ({
       timeoutMs: 30_000,
     });
     const compose =
-      composeRes.code === 0 ? (JSON.parse(composeRes.stdout) as ComposeVersionLike) : undefined;
+      composeRes.code === 0 ? tryParseJson<ComposeVersionLike>(composeRes.stdout) : undefined;
 
     const dfRes = await runDocker(pi.exec, ["system", "df", "--format", "{{json .}}"], {
       signal,
       cwd: pi.cwd,
       timeoutMs: 60_000,
     });
-    const df =
-      dfRes.code === 0
-        ? dfRes.stdout
-            .split(/\r?\n/)
-            .filter(Boolean)
-            .map((line) => JSON.parse(line) as DfRow)
-        : [];
+    const df = dfRes.code === 0 ? parseJsonLines<DfRow>(dfRes.stdout) : [];
 
     const stopped = (info.Containers ?? 0) - (info.ContainersRunning ?? 0);
     const lines = [

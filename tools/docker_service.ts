@@ -235,7 +235,12 @@ const factory: CustomToolFactory = (pi) => ({
         });
         if (res.code !== 0) return swarmFailure(`docker service inspect ${service}`, res);
         if (!path) return ok(clamp(res.stdout, 16_000));
-        const parsed = JSON.parse(res.stdout) as unknown;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(res.stdout) as unknown;
+        } catch {
+          return fail(`Could not parse docker service inspect output:\n${clamp(res.stdout)}`);
+        }
         // docker inspect always wraps in an array; let callers omit the index.
         const root = Array.isArray(parsed) && !/^\[?\d/.test(path) ? parsed[0] : parsed;
         const value = getPath(root, path);
@@ -326,12 +331,17 @@ const factory: CustomToolFactory = (pi) => ({
       }
 
       case "update": {
+        const envArgs = keyValueArgs("--env-add", env, "env");
+        if (envArgs.error) return fail(envArgs.error);
+        const labelArgs = keyValueArgs("--label-add", labels, "labels");
+        if (labelArgs.error) return fail(labelArgs.error);
+
         const args = ["service", "update"];
         if (image) args.push("--image", image);
         if (replicas !== undefined) args.push("--replicas", String(replicas));
-        for (const entry of env ?? []) args.push("--env-add", entry);
+        args.push(...envArgs.args);
         for (const entry of envRemove ?? []) args.push("--env-rm", entry);
-        for (const entry of labels ?? []) args.push("--label-add", entry);
+        args.push(...labelArgs.args);
         for (const port of publish ?? []) args.push("--publish-add", port);
         for (const port of publishRemove ?? []) args.push("--publish-rm", port);
         for (const net of network ?? []) args.push("--network-add", net);
@@ -346,8 +356,12 @@ const factory: CustomToolFactory = (pi) => ({
         if (updateDelay) args.push("--update-delay", updateDelay);
         if (updateFailureAction) args.push("--update-failure-action", updateFailureAction);
         if (updateOrder) args.push("--update-order", updateOrder);
+        if (restartCondition) args.push("--restart-condition", restartCondition);
+        if (restartDelay) args.push("--restart-delay", restartDelay);
+        if (restartMaxAttempts !== undefined) args.push("--restart-max-attempts", String(restartMaxAttempts));
         if (healthCmd) args.push("--health-cmd", healthCmd);
         if (healthInterval) args.push("--health-interval", healthInterval);
+        if (healthRetries !== undefined) args.push("--health-retries", String(healthRetries));
         if (healthStartPeriod) args.push("--health-start-period", healthStartPeriod);
         if (withRegistryAuth) args.push("--with-registry-auth");
         if (force) args.push("--force");

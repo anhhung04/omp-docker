@@ -103,7 +103,9 @@ const factory: CustomToolFactory = (pi) => ({
       return fail(`action '${action}' requires 'agent' (e.g. claude, codex, gemini, kiro)`);
     }
 
-    const envArgs = keyValueArgs("-e", env, "env");
+    // The sandbox CLI accepts a bare KEY to copy a host variable, matching the
+    // parameter description; docker-style KEY=VALUE entries pass through too.
+    const envArgs = keyValueArgs("-e", env, "env", { allowBare: true });
     if (envArgs.error) return fail(envArgs.error);
 
     let args: string[] = [];
@@ -137,7 +139,8 @@ const factory: CustomToolFactory = (pi) => ({
       }
       case "cp": {
         if (!source || !destination) return fail("action 'cp' requires 'source' and 'destination'");
-        if (!`${source}:${destination}`.includes(":")) {
+        const isSandboxRef = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_.-]*:\//.test(value);
+        if (!isSandboxRef(source) && !isSandboxRef(destination)) {
           return fail("One side of a sandbox copy must be 'sandbox:/abs/path'.");
         }
         args = ["cp", source, destination];
@@ -159,7 +162,9 @@ const factory: CustomToolFactory = (pi) => ({
         args = ["rm", sandbox!];
         break;
       case "prune":
-        args = dryRun ? ["prune", "--dry-run"] : ["prune"];
+        // Only add --force to the real prune. --dry-run --force is still a
+        // preview, but passing --force together with --dry-run is unnecessary.
+        args = dryRun ? ["prune", "--dry-run"] : ["prune", "--force"];
         break;
     }
 
@@ -170,7 +175,7 @@ const factory: CustomToolFactory = (pi) => ({
     });
     const combined = `${res.stdout}${res.stderr}`.trim();
 
-    if (res.code === 127 || /command not found|no such file or directory|is not recognized/i.test(combined)) {
+    if (res.code === 127) {
       return fail(
         `docker sandbox ${action} failed: the sandbox CLI (${res.command.split(" ")[0]}) is not installed here.\n\n` +
           "Docker Sandboxes ships as the standalone `sbx` CLI (Docker Desktop 4.58+ replaced the deprecated " +
@@ -212,6 +217,7 @@ async function runSandbox(exec: ExecFn, args: string[], opts: RunOptions = {}): 
       timeout: opts.timeoutMs ?? 120_000,
     });
   } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
     return {
       stdout: "",
       stderr: `Executable not found in $PATH: "${cmd}" — ${(error as Error).message}`,

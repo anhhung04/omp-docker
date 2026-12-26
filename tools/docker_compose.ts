@@ -108,9 +108,9 @@ const factory: CustomToolFactory = (pi) => ({
     for (const profile of profiles ?? []) args.push("--profile", profile);
     if (envFile) args.push("--env-file", envFile);
 
-    const commandArgs = (): string[] => {
-      if (!command) return [];
-      if (Array.isArray(command)) return command;
+    const commandArgs = (): string[] | undefined => {
+      if (!command) return undefined;
+      if (Array.isArray(command)) return command.length > 0 ? command : undefined;
       return ["sh", "-lc", command];
     };
 
@@ -211,8 +211,9 @@ const factory: CustomToolFactory = (pi) => ({
       }
       case "exec": {
         if (!services?.length) return fail("action 'exec' requires services (the first one is used)");
-        const execArgs = [...args, "exec", services[0]!, ...commandArgs()];
-        if (execArgs.at(-1) === "exec") return fail("action 'exec' requires a command");
+        const execCommand = commandArgs();
+        if (!execCommand) return fail("action 'exec' requires a non-empty command");
+        const execArgs = [...args, "exec", services[0]!, ...execCommand];
         const res = await runCompose(pi.exec, execArgs, { signal, cwd, timeoutMs: timeoutMs ?? 120_000 });
         return commandResult(`docker compose exec ${services[0]}`, res);
       }
@@ -226,7 +227,7 @@ const factory: CustomToolFactory = (pi) => ({
           if (!entry.includes("=")) return fail(`env entry ${JSON.stringify(entry)} must be KEY=VALUE`);
           runArgs.push("-e", entry);
         }
-        runArgs.push(services[0]!, ...commandArgs());
+        runArgs.push(services[0]!, ...(commandArgs() ?? []));
         const res = await runCompose(pi.exec, runArgs, { signal, cwd, timeoutMs: timeoutMs ?? 300_000 });
         return commandResult(`docker compose run ${services[0]}`, res);
       }

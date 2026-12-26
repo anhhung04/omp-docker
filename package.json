@@ -1,6 +1,6 @@
 {
   "name": "@anhhung04/omp-docker",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "OMP plugin: native Docker tools and skills \u2014 containers, images, builds, Compose projects, Swarm clusters, agent sandboxes, networks, volumes, diagnostics and cleanup",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",

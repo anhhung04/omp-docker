@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { clamp, getPath, parseJsonLines, requireConfirm, keyValueArgs, table, getPath as resolvePath } from "../tools/_docker";
+import {
+  clamp,
+  formatCommand,
+  getPath,
+  parseJsonLines,
+  requireConfirm,
+  keyValueArgs,
+  runDocker,
+  table,
+  getPath as resolvePath,
+} from "../tools/_docker";
 
 describe("clamp", () => {
   test("keeps short text unchanged", () => {
@@ -17,6 +27,44 @@ describe("clamp", () => {
     const value = `${"x".repeat(100)}END`;
     const out = clamp(value, 10, "tail");
     expect(out).toContain("END");
+  });
+
+  test("zero and invalid caps do not leak the whole string", () => {
+    expect(clamp("abcdef", 0)).toContain("6 chars truncated");
+    expect(clamp("abcdef", -5)).toContain("6 chars truncated");
+    expect(clamp("abcdef", Number.NaN)).toBe("abcdef");
+  });
+});
+
+describe("formatCommand", () => {
+  test("quotes arguments containing whitespace and keeps simple ones bare", () => {
+    expect(formatCommand("docker", ["run", "--name", "my app", "alpine"])).toBe(
+      'docker run --name "my app" alpine',
+    );
+  });
+});
+
+describe("runDocker", () => {
+  test("turns a missing executable into exit 127 instead of throwing", async () => {
+    const res = await runDocker(
+      async () => {
+        throw Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" });
+      },
+      ["ps"],
+    );
+    expect(res.code).toBe(127);
+    expect(res.stderr).toContain("ENOENT");
+  });
+
+  test("rethrows unrelated exec errors", async () => {
+    await expect(
+      runDocker(
+        async () => {
+          throw new Error("boom");
+        },
+        ["ps"],
+      ),
+    ).rejects.toThrow("boom");
   });
 });
 
@@ -65,6 +113,15 @@ describe("keyValueArgs", () => {
 
   test("rejects entries without '=' so docker gets a clear error", () => {
     expect(keyValueArgs("-e", ["NOPE"], "env").error).toContain('must be in KEY=VALUE form');
+  });
+
+  test("allowBare accepts host-copy names and rejects malformed ones", () => {
+    expect(keyValueArgs("-e", ["HOME", "A=1"], "env", { allowBare: true })).toEqual({
+      args: ["-e", "HOME", "-e", "A=1"],
+    });
+    expect(keyValueArgs("-e", ["BAD-KEY"], "env", { allowBare: true }).error).toContain(
+      "KEY or KEY=VALUE",
+    );
   });
 });
 

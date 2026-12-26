@@ -1,5 +1,5 @@
 import type { CustomToolFactory } from "@oh-my-pi/pi-coding-agent";
-import { commandResult, daemonHint, fail, ok, runDocker, requireConfirm } from "./_docker";
+import { clamp, commandResult, daemonHint, fail, ok, runDocker, requireConfirm, tryParseJson } from "./_docker";
 
 interface InfoLike {
   Swarm?: {
@@ -90,7 +90,10 @@ const factory: CustomToolFactory = (pi) => ({
         if (res.code !== 0) {
           return fail(`Could not read daemon info (exit ${res.code}):\n${res.stderr || res.stdout}${daemonHint(res)}`);
         }
-        const info = JSON.parse(res.stdout) as InfoLike;
+        const info = tryParseJson<InfoLike>(res.stdout);
+        if (!info) {
+          return fail(`Could not parse docker info output:\n${clamp(res.stdout, 4_000)}`);
+        }
         const swarm = info.Swarm;
         const state = swarm?.LocalNodeState ?? "unknown";
         const isManager = swarm?.ControlAvailable === true;
@@ -172,7 +175,7 @@ const factory: CustomToolFactory = (pi) => ({
         const args = ["swarm", "join-token"];
         if (role?.startsWith("rotate-")) args.push("--rotate");
         const side = role === "manager" || role === "rotate-manager" ? "manager" : "worker";
-        args.push(role?.startsWith("rotate-") ? side : side);
+        args.push(side);
         if (quiet) args.push("--quiet");
         const res = await runDocker(pi.exec, args, { signal, cwd: pi.cwd, timeoutMs: 60_000 });
         const body = `${res.stdout}${res.stderr}`.trim();

@@ -91,14 +91,22 @@ const factory: CustomToolFactory = (pi) => ({
       case "disconnect": {
         if (!container) return fail(`action '${action}' requires 'container'`);
         const args = ["network", action];
-        for (const alias of aliases ?? []) args.push("--alias", alias);
+        // `docker network disconnect` has no --alias option; aliases only apply
+        // while connecting.
+        if (action === "connect") {
+          for (const alias of aliases ?? []) args.push("--alias", alias);
+        }
         args.push(name!, container);
         const res = await runDocker(pi.exec, args, { signal, cwd: pi.cwd, timeoutMs: 30_000 });
         return commandResult(`docker network ${action} ${name} ${container}`, res);
       }
       case "prune": {
-        const refusal = requireConfirm(confirm && !dryRun, "prune unused networks");
-        if (refusal) return refusal;
+        // dryRun is read-only: it must never be gated on the destructive confirm
+        // flag, otherwise the documented preview path is unreachable.
+        if (!dryRun) {
+          const refusal = requireConfirm(confirm, "prune unused networks");
+          if (refusal) return refusal;
+        }
         if (dryRun) {
           // `network prune` has no dry-run flag: replicate its rule (no attached
           // containers, not built-in) so the caller can see what would disappear.
@@ -117,7 +125,13 @@ const factory: CustomToolFactory = (pi) => ({
               timeoutMs: 30_000,
             });
             if (detail.code !== 0) continue;
-            const parsed = JSON.parse(detail.stdout) as Array<{ Containers?: Record<string, unknown> }>;
+            let parsed: Array<{ Containers?: Record<string, unknown> }>;
+            try {
+              parsed = JSON.parse(detail.stdout) as Array<{ Containers?: Record<string, unknown> }>;
+            } catch {
+              continue;
+            }
+            if (!Array.isArray(parsed)) continue;
             if (Object.keys(parsed[0]?.Containers ?? {}).length === 0) candidates.push(row.Name);
           }
           return ok(

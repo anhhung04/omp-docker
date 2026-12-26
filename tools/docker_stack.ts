@@ -1,5 +1,5 @@
 import type { CustomToolFactory } from "@oh-my-pi/pi-coding-agent";
-import { clamp, commandResult, fail, ok, parseJsonLines, requireConfirm, runDocker, swarmFailure, table } from "./_docker";
+import { clamp, commandResult, fail, ok, parseJsonLines, requireConfirm, runDocker, streams, swarmFailure, table } from "./_docker";
 
 interface StackRow {
   Name: string;
@@ -178,7 +178,7 @@ const factory: CustomToolFactory = (pi) => ({
         if (!composeFile || composeFile.length === 0) args.push("--compose-file", "compose.yml");
         const res = await runDocker(pi.exec, args, { signal, cwd: pi.cwd, timeoutMs: 60_000 });
         if (res.code !== 0) return swarmFailure("docker stack config", res);
-        return ok(clamp(`${res.stdout}${res.stderr}`, 16_000));
+        return ok(clamp(streams(res), 16_000));
       }
 
       case "deploy": {
@@ -190,7 +190,9 @@ const factory: CustomToolFactory = (pi) => ({
         if (pruneServices) args.push("--prune");
         if (withRegistryAuth) args.push("--with-registry-auth");
         if (resolveImage) args.push("--resolve-image", resolveImage);
-        if (wait === false) args.push("--detach");
+        // Modern Docker defaults `--detach=true`; pass the explicit boolean so
+        // the schema's wait=true default really waits for convergence.
+        args.push("--detach", String(wait === false));
         args.push(stack!);
         const res = await runDocker(pi.exec, args, { signal, cwd: pi.cwd, timeoutMs: 600_000 });
         return commandResult(`docker stack deploy ${stack}`, res, {

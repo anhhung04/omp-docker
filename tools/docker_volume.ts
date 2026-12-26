@@ -10,6 +10,7 @@ interface VolumeRow {
 
 interface VolumeInspect {
   Name: string;
+  Driver: string;
   Mountpoint: string;
   CreatedAt?: string;
   Labels?: Record<string, string> | null;
@@ -67,18 +68,27 @@ const factory: CustomToolFactory = (pi) => ({
       case "inspect": {
         const res = await runDocker(pi.exec, ["volume", "inspect", name!], { signal, cwd: pi.cwd, timeoutMs: 30_000 });
         if (res.code !== 0) return commandResult(`docker volume inspect ${name}`, res);
-        const parsed = JSON.parse(res.stdout) as VolumeInspect[];
+        let parsed: VolumeInspect[];
+        try {
+          parsed = JSON.parse(res.stdout) as VolumeInspect[];
+        } catch {
+          return fail(`Could not parse docker volume inspect output:\n${clamp(res.stdout)}`);
+        }
+        if (!Array.isArray(parsed)) {
+          return fail(`Unexpected docker volume inspect output:\n${clamp(res.stdout)}`);
+        }
         const volume = parsed[0];
-        const labelList = Object.entries(volume?.Labels ?? {});
+        if (!volume) return fail(`No volume found for ${name}`);
+        const labelList = Object.entries(volume.Labels ?? {});
         return ok(
           [
-            `name:       ${volume?.Name}`,
-            `driver:     ${JSON.stringify(parsed[0] ? "see raw" : "unknown")}`,
-            `mountpoint: ${volume?.Mountpoint}`,
-            `created:    ${volume?.CreatedAt ?? "unknown"}`,
+            `name:       ${volume.Name}`,
+            `driver:     ${volume.Driver ?? "unknown"}`,
+            `mountpoint: ${volume.Mountpoint}`,
+            `created:    ${volume.CreatedAt ?? "unknown"}`,
             `labels:     ${labelList.length > 0 ? labelList.map(([k, v]) => `${k}=${v}`).join(", ") : "(none)"}`,
           ].join("\n"),
-          { volume: volume?.Name, mountpoint: volume?.Mountpoint },
+          { volume: volume.Name, mountpoint: volume.Mountpoint },
         );
       }
       case "create": {

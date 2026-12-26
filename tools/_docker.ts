@@ -63,14 +63,31 @@ export async function runDocker(
 ): Promise<RunResult> {
   const { cmd, baseArgs } = resolveDockerBin();
   const argv = [...baseArgs, ...args];
-  const res = await exec(cmd, argv, {
-    signal: opts.signal,
-    cwd: opts.cwd,
-    timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  });
+  const command = formatCommand(cmd, argv);
+  let res: ExecResult;
+  try {
+    res = await exec(cmd, argv, {
+      signal: opts.signal,
+      cwd: opts.cwd,
+      timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    });
+  } catch (error) {
+    // A missing Docker binary rejects instead of returning an exit code on some
+    // hosts. Surface it as a normal CLI failure (127) so every caller can render
+    // its usual error path rather than throwing out of the tool.
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    return {
+      stdout: "",
+      stderr: `Executable not found in $PATH: "${cmd}" — ${(error as Error).message}`,
+      code: 127,
+      killed: false,
+      command,
+      timedOut: false,
+    };
+  }
   return {
     ...res,
-    command: formatCommand(cmd, argv),
+    command,
     timedOut: res.killed && !opts.signal?.aborted,
   };
 }
@@ -97,13 +114,13 @@ export function clamp(
   max = DEFAULT_MAX_CHARS,
   mode: "middle" | "tail" = "middle",
 ): string {
-  if (value.length <= max) return value;
+  const cap = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : DEFAULT_MAX_CHARS;
+  if (value.length <= cap) return value;
   if (mode === "tail") {
-    return `... [${value.length - max} chars truncated] ...\n${value.slice(-max)}`;
+    return `... [${value.length - cap} chars truncated] ...\n${value.slice(value.length - cap)}`;
   }
-  const keep = Math.min(max, value.length);
-  const head = value.slice(0, Math.floor(keep * 0.4));
-  const tail = value.slice(-Math.floor(keep * 0.55));
+  const head = value.slice(0, Math.floor(cap * 0.4));
+  const tail = cap > 0 ? value.slice(value.length - Math.floor(cap * 0.55)) : "";
   const notice = `\n... [${value.length - head.length - tail.length} chars truncated] ...\n`;
   return `${head}${notice}${tail}`;
 }
@@ -228,11 +245,13 @@ export function keyValueArgs(
   flag: string,
   values: string[] | undefined,
   label: string,
+  opts: { allowBare?: boolean } = {},
 ): { args: string[]; error?: string } {
   const args: string[] = [];
   for (const value of values ?? []) {
-    if (!value.includes("=")) {
-      return { args, error: `${label} entry ${JSON.stringify(value)} must be in KEY=VALUE form` };
+    if (!value.includes("=") && !(opts.allowBare && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value))) {
+      const expected = opts.allowBare ? "KEY or KEY=VALUE" : "KEY=VALUE";
+      return { args, error: `${label} entry ${JSON.stringify(value)} must be in ${expected} form` };
     }
     args.push(flag, value);
   }
